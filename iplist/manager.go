@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.chief.tools/flowguard-proxy/cache"
@@ -23,21 +24,22 @@ type ListConfig struct {
 
 // IPList represents a single named IP list with its prefix set.
 type IPList struct {
-	name    string
-	config  ListConfig
-	set     *Set
+	name   string
+	config ListConfig
+	// set is swapped whole on a reload, so lookups read it without a lock.
+	set     atomic.Pointer[Set]
 	loaded  bool // tracks if list has been loaded at least once
-	empty   bool // true if list has 0 entries (optimization to skip lookups)
 	entries int
-	mu      sync.RWMutex
+	mu      sync.Mutex
 }
 
 // Manager manages multiple named IP lists
 type Manager struct {
+	// lists is filled by New and not changed after, so it is read without a
+	// lock. A configuration change replaces the whole Manager.
 	lists    map[string]*IPList
 	cache    *cache.Cache
 	verbose  bool
-	mu       sync.RWMutex
 	stopChan chan struct{}
 	wg       sync.WaitGroup
 }
@@ -82,9 +84,7 @@ func (m *Manager) addList(name string, config ListConfig) error {
 		return fmt.Errorf("failed to load initial data: %w", err)
 	}
 
-	m.mu.Lock()
 	m.lists[name] = list
-	m.mu.Unlock()
 
 	return nil
 }
@@ -148,7 +148,10 @@ func (l *IPList) loadInternal(cacheInstance *cache.Cache, verbose bool, forceRef
 	}
 
 	// Skip rebuilding if data hasn't changed AND list is already loaded
-	if !wasUpdated && l.loaded {
+	l.mu.Lock()
+	loaded := l.loaded
+	l.mu.Unlock()
+	if !wasUpdated && loaded {
 		if verbose {
 			log.Printf("[ip_list] List '%s' not modified, skipping rebuild", l.name)
 		}
@@ -164,11 +167,9 @@ func (l *IPList) loadInternal(cacheInstance *cache.Cache, verbose bool, forceRef
 	}
 	count := newSet.Size()
 
-	// Atomically swap the prefix set and update flags.
+	l.set.Store(newSet)
 	l.mu.Lock()
-	l.set = newSet
 	l.loaded = true
-	l.empty = (count == 0)
 	l.entries = count
 	l.mu.Unlock()
 
@@ -188,41 +189,30 @@ func loadedListLogMessage(name, source string, count int, cacheInstance *cache.C
 
 // Contains checks if an IP address is in the named list
 func (m *Manager) Contains(listName string, ip string) bool {
-	m.mu.RLock()
-	list, exists := m.lists[listName]
-	m.mu.RUnlock()
-
-	if !exists {
-		return false
-	}
-
-	// Fast path: empty lists never contain any IP
-	list.mu.RLock()
-	if list.empty {
-		list.mu.RUnlock()
-		return false
-	}
-	set := list.set
-	list.mu.RUnlock()
-
-	if set == nil {
-		return false
-	}
-
-	// Parse the IP address
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
 		return false
 	}
 
-	return set.Contains(addr)
+	contains, _ := m.ContainsAddr(listName, addr)
+	return contains
+}
+
+// ContainsAddr reports whether addr is in the named list, and whether the
+// list exists. It takes no locks and does not allocate, so rules can call it
+// for every request.
+func (m *Manager) ContainsAddr(listName string, addr netip.Addr) (contains, exists bool) {
+	list, exists := m.lists[listName]
+	if !exists {
+		return false, false
+	}
+
+	return list.set.Load().Contains(addr), true
 }
 
 // HasList checks if a named list exists
 func (m *Manager) HasList(listName string) bool {
-	m.mu.RLock()
 	_, exists := m.lists[listName]
-	m.mu.RUnlock()
 	return exists
 }
 
@@ -230,14 +220,12 @@ func (m *Manager) HasList(listName string) bool {
 // from a local file, which pick up edits to the file, and URL lists without a
 // refresh interval, which are fetched again once their cache expires.
 func (m *Manager) ReloadListsWithoutRefresh() {
-	m.mu.RLock()
 	var lists []*IPList
 	for _, list := range m.lists {
 		if !list.hasRefreshLoop() {
 			lists = append(lists, list)
 		}
 	}
-	m.mu.RUnlock()
 
 	for _, list := range lists {
 		if err := list.loadInitial(m.cache, m.verbose); err != nil {
@@ -279,9 +267,6 @@ func (m *Manager) Stop() {
 
 // GetListNames returns the names of all loaded lists
 func (m *Manager) GetListNames() []string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	names := make([]string, 0, len(m.lists))
 	for name := range m.lists {
 		names = append(names, name)
@@ -291,20 +276,13 @@ func (m *Manager) GetListNames() []string {
 
 // Stats returns the number of loaded lists and their combined entry count.
 func (m *Manager) Stats() (listCount, entryCount int) {
-	m.mu.RLock()
-	lists := make([]*IPList, 0, len(m.lists))
 	for _, list := range m.lists {
-		lists = append(lists, list)
-	}
-	m.mu.RUnlock()
-
-	for _, list := range lists {
-		list.mu.RLock()
+		list.mu.Lock()
 		entryCount += list.entries
-		list.mu.RUnlock()
+		list.mu.Unlock()
 	}
 
-	return len(lists), entryCount
+	return len(m.lists), entryCount
 }
 
 // RefreshListsByBaseID refreshes all lists that match a base ID
@@ -312,14 +290,12 @@ func (m *Manager) Stats() (listCount, entryCount int) {
 // or have the format "<baseID>@<confidence>"
 // This bypasses the normal cache TTL but respects etag for conditional requests
 func (m *Manager) RefreshListsByBaseID(baseID string) error {
-	m.mu.RLock()
 	var listsToRefresh []*IPList
 	for name, list := range m.lists {
 		if matchesBaseID(name, baseID) {
 			listsToRefresh = append(listsToRefresh, list)
 		}
 	}
-	m.mu.RUnlock()
 
 	if len(listsToRefresh) == 0 {
 		log.Printf("[ip_list] No lists found matching base ID: %s", baseID)

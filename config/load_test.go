@@ -438,3 +438,40 @@ func TestLoadBuildsInMatchValueSets(t *testing.T) {
 		t.Fatal("expected no value set for an equals match")
 	}
 }
+
+func TestLoadBuildsIPListConfidenceNames(t *testing.T) {
+	configPath := writeTestConfig(t, `{
+  "rules": {
+    "list-rule": {
+      "action": "block",
+      "conditions": {
+        "matches": [
+          {"type": "iplist", "match": "in", "value": "abuse", "confidence": 75},
+          {"type": "proxy-iplist", "match": "not-in", "value": "proxies", "confidence": 90},
+          {"type": "iplist", "match": "in", "value": "plain"}
+        ]
+      }
+    }
+  }
+}`)
+
+	manager, err := loadTestManager(configPath)
+	if err != nil {
+		t.Fatalf("load manager: %v", err)
+	}
+
+	matches := manager.config.Rules["list-rule"].Conditions.Matches
+	for i, want := range []string{"abuse@75", "proxies@90", ""} {
+		if matches[i].confidenceList != want {
+			t.Fatalf("match %d confidence list = %q, want %q", i, matches[i].confidenceList, want)
+		}
+		if got := matches[i].ConfidenceListName(); got != want {
+			t.Fatalf("match %d ConfidenceListName() = %q, want %q", i, got, want)
+		}
+	}
+
+	unloaded := MatchCondition{Type: "iplist", Value: "abuse", Confidence: 50}
+	if got := unloaded.ConfidenceListName(); got != "abuse@50" {
+		t.Fatalf("unloaded ConfidenceListName() = %q, want abuse@50", got)
+	}
+}

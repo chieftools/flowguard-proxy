@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 
 	"go.chief.tools/flowguard-proxy/config"
@@ -195,7 +196,8 @@ func TestProxyIPListMatcher(t *testing.T) {
 			},
 		},
 	}
-	rm := &RulesMiddleware{ipListManager: listManager}
+	rm := &RulesMiddleware{}
+	rm.SetIPListManager(listManager)
 
 	tests := []struct {
 		name        string
@@ -258,6 +260,39 @@ func TestProxyIPListMatcher(t *testing.T) {
 			expected:    true,
 			queriedList: "proxy-allowlist@80",
 		},
+		{
+			name:    "list without the confidence-specific variant is used",
+			proxyIP: "203.0.113.10",
+			match: config.MatchCondition{
+				Type:       "proxy-iplist",
+				Match:      "in",
+				Value:      "proxy-allowlist",
+				Confidence: 90,
+			},
+			expected:    true,
+			queriedList: "proxy-allowlist",
+		},
+		{
+			name:    "proxy IP with a port is matched",
+			proxyIP: "203.0.113.10:443",
+			match: config.MatchCondition{
+				Type:  "proxy-iplist",
+				Match: "in",
+				Value: "proxy-allowlist",
+			},
+			expected:    true,
+			queriedList: "proxy-allowlist",
+		},
+		{
+			name:    "proxy IP with a zone is not matched",
+			proxyIP: "fe80::1%eth0",
+			match: config.MatchCondition{
+				Type:  "proxy-iplist",
+				Match: "not-in",
+				Value: "proxy-allowlist",
+			},
+			expected: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -279,14 +314,13 @@ type stubIPListManager struct {
 	lastContainsList string
 }
 
-func (m *stubIPListManager) Contains(listName string, ip string) bool {
+func (m *stubIPListManager) ContainsAddr(listName string, addr netip.Addr) (contains, exists bool) {
+	list, exists := m.lists[listName]
+	if !exists {
+		return false, false
+	}
 	m.lastContainsList = listName
-	return m.lists[listName][ip]
-}
-
-func (m *stubIPListManager) HasList(listName string) bool {
-	_, exists := m.lists[listName]
-	return exists
+	return list[addr.String()], true
 }
 
 func TestProxyIPAllowlistRuleBlocksDirectAndUnlistedTraffic(t *testing.T) {

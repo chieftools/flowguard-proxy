@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.chief.tools/flowguard-proxy/config"
@@ -31,17 +32,20 @@ type ConfigProvider interface {
 
 // IPListManager interface for IP list lookups
 type IPListManager interface {
-	Contains(listName string, ip string) bool
-	HasList(listName string) bool
+	// ContainsAddr reports whether addr is in the named list, and whether
+	// the list exists.
+	ContainsAddr(listName string, addr netip.Addr) (contains, exists bool)
 }
 
 // RulesMiddleware implements dynamic rule-based filtering
 type RulesMiddleware struct {
-	configMgr     ConfigProvider
-	challenges    *ChallengeManager
-	rateLimiter   *RateLimiter
-	keyGenerator  *RateLimitKeyGenerator
-	ipListManager IPListManager
+	configMgr    ConfigProvider
+	challenges   *ChallengeManager
+	rateLimiter  *RateLimiter
+	keyGenerator *RateLimitKeyGenerator
+	// ipListManager is replaced on a configuration reload while requests
+	// read it.
+	ipListManager atomic.Pointer[IPListManager]
 }
 
 // NewRulesMiddleware creates a new rules-based middleware with integrated rate limiting
@@ -56,7 +60,11 @@ func NewRulesMiddleware(configMgr ConfigProvider) *RulesMiddleware {
 
 // SetIPListManager sets the IP list manager for iplist rule matching
 func (rm *RulesMiddleware) SetIPListManager(manager IPListManager) {
-	rm.ipListManager = manager
+	if manager == nil {
+		rm.ipListManager.Store(nil)
+		return
+	}
+	rm.ipListManager.Store(&manager)
 }
 
 // Handle evaluates the request against all rules using HTTP middleware pattern
@@ -706,40 +714,48 @@ func (rm *RulesMiddleware) matchesStringValue(value string, match *config.MatchC
 // matchesIPListValue checks if an IP is in the specified in-memory IP list.
 func (rm *RulesMiddleware) matchesIPListValue(ipValue string, match *config.MatchCondition) bool {
 	// Check if IP list manager is available
-	if rm.ipListManager == nil {
+	managerRef := rm.ipListManager.Load()
+	if managerRef == nil {
 		log.Printf("[middleware:rules] IPList manager not initialized, cannot check list %s", match.Value)
 		return false
 	}
+	manager := *managerRef
 
-	host, _, err := net.SplitHostPort(ipValue)
-	if err != nil {
-		host = ipValue
-	}
-
-	// Parse IP to validate it
-	parsedIP := net.ParseIP(host)
-	if parsedIP == nil {
+	addr, ok := parseRequestAddr(ipValue)
+	if !ok {
 		return false
 	}
 
-	// Determine the list name to use
-	// If confidence is set, try "<value>@<confidence>" first, fall back to "<value>"
-	listName := match.Value
-	if match.Confidence > 0 {
-		confidenceListName := fmt.Sprintf("%s@%d", match.Value, match.Confidence)
-		if rm.ipListManager.HasList(confidenceListName) {
-			listName = confidenceListName
-		}
+	// With a confidence, the "<value>@<confidence>" list is checked when it
+	// exists and "<value>" otherwise.
+	var contains, exists bool
+	if listName := match.ConfidenceListName(); listName != "" {
+		contains, exists = manager.ContainsAddr(listName, addr)
 	}
-
-	// Check if IP is in the named list
-	contains := rm.ipListManager.Contains(listName, host)
+	if !exists {
+		contains, _ = manager.ContainsAddr(match.Value, addr)
+	}
 
 	// Handle "in" vs "not-in"
 	if match.Match == "not-in" {
 		return !contains // IP is NOT in the list
 	}
 	return contains // IP IS in the list
+}
+
+// parseRequestAddr parses a request IP with or without a port. Like
+// net.ParseIP it rejects an address with a zone.
+func parseRequestAddr(value string) (netip.Addr, bool) {
+	addr, err := netip.ParseAddr(value)
+	if err != nil {
+		addrPort, portErr := netip.ParseAddrPort(value)
+		if portErr != nil {
+			return netip.Addr{}, false
+		}
+		addr = addrPort.Addr()
+	}
+
+	return addr, addr.Zone() == ""
 }
 
 // Stop stops the rate limiter cleanup process

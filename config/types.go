@@ -3,6 +3,7 @@ package config
 import (
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.chief.tools/flowguard-proxy/iplist"
@@ -209,6 +210,7 @@ type MatchCondition struct {
 	compiledRegex   *regexp.Regexp
 	ipTargets       *iplist.Set
 	valueSet        map[string]struct{}
+	confidenceList  string
 }
 
 type RuleActionChallengeConfig struct {
@@ -248,6 +250,25 @@ func buildIPTargets(m *MatchCondition) *iplist.Set {
 	}
 
 	return iplist.NewSet(prefixes)
+}
+
+// ConfidenceListName returns the "<value>@<confidence>" IP list an iplist or
+// proxy-iplist match checks before Value, or "" when it sets no confidence.
+// Conditions loaded from the configuration file have it built once at load;
+// others build it on each call.
+func (m *MatchCondition) ConfidenceListName() string {
+	if m.Confidence <= 0 {
+		return ""
+	}
+	if m.confidenceList != "" {
+		return m.confidenceList
+	}
+
+	return buildConfidenceListName(m)
+}
+
+func buildConfidenceListName(m *MatchCondition) string {
+	return m.Value + "@" + strconv.Itoa(m.Confidence)
 }
 
 // ValueSet returns Values as a set, lowercased for case-insensitive matches.

@@ -34,8 +34,9 @@ func (m *Manager) compileConditionRegex(cond *RuleConditions) {
 }
 
 // compileConditionValues recursively builds the target sets of ip and
-// proxy-ip matches and the value sets of other in and not-in matches, so
-// requests are not matched against each listed value in turn.
+// proxy-ip matches, the confidence list names of iplist and proxy-iplist
+// matches and the value sets of other in and not-in matches, so requests are
+// not matched against each listed value in turn.
 func compileConditionValues(cond *RuleConditions) {
 	for i := range cond.Matches {
 		match := &cond.Matches[i]
@@ -44,6 +45,10 @@ func compileConditionValues(cond *RuleConditions) {
 			switch match.Match {
 			case "equals", "not-equals", "in", "not-in":
 				match.ipTargets = buildIPTargets(match)
+			}
+		case match.Type == "iplist" || match.Type == "proxy-iplist":
+			if match.Confidence > 0 {
+				match.confidenceList = buildConfidenceListName(match)
 			}
 		case (match.Match == "in" || match.Match == "not-in") && len(match.Values) > 0:
 			match.valueSet = buildValueSet(match)
