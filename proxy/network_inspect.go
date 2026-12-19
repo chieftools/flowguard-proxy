@@ -161,6 +161,7 @@ func InspectNetwork(cfg *config.Config, bindAddrs []string) (NetworkInspection, 
 			if rootReady {
 				identity := inspectMangleIdentity(family, command, cfg.TransparentUpstreamSettings())
 				addPrerequisite(identity)
+				addPrerequisite(inspectBackendForwarding(family, command, bindAddrs))
 			} else {
 				addPrerequisite(NetworkPrerequisite{
 					Name:  fmt.Sprintf("IPv%d mangle identity", family),

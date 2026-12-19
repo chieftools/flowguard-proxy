@@ -466,6 +466,12 @@ Transparent mode:
   is active.
 - Supports same-host HTTP and HTTPS backends. It is not a remote-backend routing
   feature.
+- Does not work with a web server in a container behind a published port, such
+  as Docker's or Podman's default bridge networking. Its replies arrive through
+  the bridge instead of from a process on the host. `flowguard network inspect`
+  and setup report transparent mode as unavailable when a nat rule forwards
+  port 80 or 443 of a bind address elsewhere. Use headers mode, or host
+  networking for the container.
 - Creates a dedicated `FLOWGUARD_UPSTREAM` mangle chain and policy routing
   state. It adopts exact stale FlowGuard-owned resources after a crash and
   removes them on clean shutdown.

@@ -9,6 +9,10 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed setup offering transparent mode, and choosing it by default, when the web server runs in a container behind a published port. Transparent mode recognizes the web server's replies only when a process on the host sends them, so every request timed out, while the startup check still passed because it tests a listener of its own. Setup and `flowguard network inspect` now report transparent mode as unavailable when a nat rule, such as Docker's or Podman's for a published port, forwards port 80 or 443 of a bind address to an address outside the host, and setup chooses headers mode. A container that uses host networking is unaffected.
+
 ## [0.34.0]
 
 ### Performance
