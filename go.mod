@@ -1,6 +1,6 @@
 module go.chief.tools/flowguard-proxy
 
-go 1.27.3
+go 1.27.5
 
 require (
 	charm.land/huh/v2 v2.0.3

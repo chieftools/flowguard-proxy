@@ -1,6 +1,6 @@
 module go.chief.tools/flowguard-proxy/caddy
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/caddyserver/caddy/v2 v2.11.7
