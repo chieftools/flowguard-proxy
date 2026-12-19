@@ -182,6 +182,9 @@ func readDirectAdminSettings(path string) map[string]string {
 			settings[strings.TrimSpace(key)] = strings.TrimSpace(value)
 		}
 	}
+	if scanner.Err() != nil {
+		return make(map[string]string)
+	}
 
 	return settings
 }
