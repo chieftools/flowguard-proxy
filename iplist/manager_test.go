@@ -205,16 +205,16 @@ func TestIPListLoad(t *testing.T) {
 	}
 
 	// Test that IPs are in the set
-	if !containsIP(list.set.Load(), "192.168.1.1") {
+	if !containsIP(list.lookup.Load(), "192.168.1.1") {
 		t.Error("Expected 192.168.1.1 to be in list")
 	}
-	if !containsIP(list.set.Load(), "10.0.0.1") {
+	if !containsIP(list.lookup.Load(), "10.0.0.1") {
 		t.Error("Expected 10.0.0.1 to be in list (part of 10.0.0.0/24)")
 	}
-	if !containsIP(list.set.Load(), "2001:db8::1") {
+	if !containsIP(list.lookup.Load(), "2001:db8::1") {
 		t.Error("Expected 2001:db8::1 to be in list")
 	}
-	if containsIP(list.set.Load(), "172.16.0.1") {
+	if containsIP(list.lookup.Load(), "172.16.0.1") {
 		t.Error("Did not expect 172.16.0.1 to be in list")
 	}
 }
@@ -438,10 +438,7 @@ func TestManagerMultipleLists(t *testing.T) {
 }
 
 // Helper function to check if an IP is in a set.
-func containsIP(set *Set, ip string) bool {
-	if set == nil {
-		return false
-	}
+func containsIP(set interface{ Contains(netip.Addr) bool }, ip string) bool {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
 		return false

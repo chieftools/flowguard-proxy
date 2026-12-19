@@ -135,6 +135,24 @@ func (s *Set) Contains(addr netip.Addr) bool {
 	return s != nil && s.trie != nil && addr.IsValid() && s.trie.Contains(addr.Unmap())
 }
 
+// Freeze returns an immutable copy of s that answers Contains faster from a
+// few thousand prefixes. Whether it takes more or less memory than s depends
+// on the prefixes: less for a few hundred and for the AbuseIPDB list of
+// 173,000 addresses, up to about 1 MiB more for some sets of thousands.
+func (s *Set) Freeze() *FrozenSet {
+	return &FrozenSet{trie: s.lite().Freeze()}
+}
+
+// FrozenSet is an immutable copy of a Set that only answers Contains.
+type FrozenSet struct {
+	trie *bart.LiteFrozen
+}
+
+// Contains reports whether addr belongs to the set.
+func (f *FrozenSet) Contains(addr netip.Addr) bool {
+	return f != nil && addr.IsValid() && f.trie.Contains(addr.Unmap())
+}
+
 // Size returns the number of unique prefixes in the set.
 func (s *Set) Size() int {
 	if s == nil || s.trie == nil {

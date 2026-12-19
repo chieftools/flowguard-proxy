@@ -22,12 +22,19 @@ type ListConfig struct {
 	RefreshIntervalSeconds int    `json:"refresh_interval_seconds,omitempty"` // Refresh interval in seconds
 }
 
+// freezeMinPrefixes is the size from which a list answers lookups from a
+// frozen copy of its set, which is 20-40% faster at these sizes (see
+// BenchmarkSetContains). On the AbuseIPDB list of 173,000 addresses it also
+// takes about 35% less memory; on smaller lists it can take up to about 1 MiB
+// more, which below this size is not worth the few nanoseconds.
+const freezeMinPrefixes = 5000
+
 // IPList represents a single named IP list with its prefix set.
 type IPList struct {
 	name   string
 	config ListConfig
-	// set is swapped whole on a reload, so lookups read it without a lock.
-	set     atomic.Pointer[Set]
+	// lookup is swapped whole on a reload, so lookups read it without a lock.
+	lookup  atomic.Pointer[listLookup]
 	loaded  bool // tracks if list has been loaded at least once
 	entries int
 	mu      sync.Mutex
@@ -167,7 +174,7 @@ func (l *IPList) loadInternal(cacheInstance *cache.Cache, verbose bool, forceRef
 	}
 	count := newSet.Size()
 
-	l.set.Store(newSet)
+	l.lookup.Store(newListLookup(newSet))
 	l.mu.Lock()
 	l.loaded = true
 	l.entries = count
@@ -207,7 +214,34 @@ func (m *Manager) ContainsAddr(listName string, addr netip.Addr) (contains, exis
 		return false, false
 	}
 
-	return list.set.Load().Contains(addr), true
+	return list.lookup.Load().Contains(addr), true
+}
+
+// listLookup answers the lookups of a list: from a frozen copy of its set
+// when the list is large, from the set otherwise.
+type listLookup struct {
+	set    *Set
+	frozen *FrozenSet
+}
+
+func newListLookup(set *Set) *listLookup {
+	if set.Size() >= freezeMinPrefixes {
+		return &listLookup{frozen: set.Freeze()}
+	}
+
+	return &listLookup{set: set}
+}
+
+// Contains reports whether addr is in the list.
+func (l *listLookup) Contains(addr netip.Addr) bool {
+	if l == nil {
+		return false
+	}
+	if l.frozen != nil {
+		return l.frozen.Contains(addr)
+	}
+
+	return l.set.Contains(addr)
 }
 
 // HasList checks if a named list exists
