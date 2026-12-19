@@ -212,6 +212,15 @@ Run `sudo flowguard setup -v` to show each server-source, bind-address, and
 address-pair detection decision, including why NGINX listeners or pairing
 heuristics were rejected.
 
+When the certificates are in a directory that discovery does not look in, such
+as the certbot directory of a web server in a container, pass it with
+`--cert-path`. Setup checks that it holds usable certificates and stores it as
+`host.cert_path` instead of discovering a source:
+
+```bash
+sudo flowguard setup --cert-path /opt/proxy/letsencrypt
+```
+
 FlowGuard listens on the machine's public IP addresses by default. On a server
 without a public IP address, such as one behind NAT or a load balancer, pass the
 addresses FlowGuard should listen on with `--bind`. Setup checks that each

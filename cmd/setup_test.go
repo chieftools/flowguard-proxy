@@ -33,6 +33,7 @@ func resetSetupTestGlobals(t *testing.T) {
 	oldDiscover := setupDiscover
 	oldAddressPairs := setupAddressPairs
 	oldBindAddrs := setupBindAddrs
+	oldCertPath := setupCertPath
 	oldInterfaceIPAddresses := setupInterfaceIPAddresses
 	oldVerbose := verbose
 	oldNoTUI := noTUI
@@ -57,6 +58,7 @@ func resetSetupTestGlobals(t *testing.T) {
 	setupDiscover = false
 	setupAddressPairs = nil
 	setupBindAddrs = nil
+	setupCertPath = ""
 	setupInterfaceIPAddresses = func() ([]string, error) { return nil, nil }
 	verbose = false
 	noTUI = false
@@ -92,6 +94,7 @@ func resetSetupTestGlobals(t *testing.T) {
 		setupDiscover = oldDiscover
 		setupAddressPairs = oldAddressPairs
 		setupBindAddrs = oldBindAddrs
+		setupCertPath = oldCertPath
 		setupInterfaceIPAddresses = oldInterfaceIPAddresses
 		verbose = oldVerbose
 		noTUI = oldNoTUI
@@ -592,6 +595,91 @@ func TestSetupHostDiscoversCertbotWithoutNginx(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), "Discovered certbot certificates: "+root) {
 		t.Fatalf("expected the certbot certificates to be offered, got:\n%s", output.String())
+	}
+}
+
+func TestSetupHostUsesCertPathInsteadOfDiscovery(t *testing.T) {
+	resetSetupTestGlobals(t)
+
+	root := writeSetupTestCertbotRoot(t)
+	setupCertPath = root
+	// Discovery would offer this nginx configuration first.
+	nginxConfigPath := filepath.Join(t.TempDir(), "nginx.conf")
+	if err := os.WriteFile(nginxConfigPath, []byte("events {}\nhttp {}\n"), 0o644); err != nil {
+		t.Fatalf("write nginx config: %v", err)
+	}
+	setupNginxConfigPath = nginxConfigPath
+	setupInput = strings.NewReader(strings.Repeat("\n", 7))
+	var output bytes.Buffer
+	setupOutput = &output
+
+	client := &fakeSetupClient{
+		initialConfig: `{"host":{"nginx_config_path":"/etc/nginx/nginx.conf"}}`,
+		updatedConfig: `{"host":{"cert_path":"` + root + `","nginx_config_path":"/etc/nginx/nginx.conf"}}`,
+		patchFunc: func(payload api.ConfigPatch) error {
+			if payload.Host == nil {
+				t.Fatal("expected host patch")
+			}
+			if payload.Host.CertPath != root || payload.Host.NginxConfigPath != "" || payload.Host.ACMEPath != "" {
+				t.Fatalf("expected only the --cert-path directory, got %#v", payload.Host)
+			}
+			return nil
+		},
+	}
+
+	if err := setupHostWithClient(client); err != nil {
+		t.Fatalf("setupHostWithClient: %v", err)
+	}
+	if !strings.Contains(output.String(), "Using certbot certificates from --cert-path: "+root) {
+		t.Fatalf("expected the --cert-path directory to be used, got:\n%s", output.String())
+	}
+	if strings.Contains(output.String(), "Discovered") {
+		t.Fatalf("did not expect discovery to run, got:\n%s", output.String())
+	}
+}
+
+func TestSetupHostRejectsCertPathWithoutCertificates(t *testing.T) {
+	resetSetupTestGlobals(t)
+	setupCertPath = t.TempDir()
+
+	client := &fakeSetupClient{
+		initialConfig: `{"host":{}}`,
+		patchFunc: func(api.ConfigPatch) error {
+			t.Fatal("did not expect the configuration to be updated")
+			return nil
+		},
+	}
+	err := setupHostWithClient(client)
+	if err == nil || !strings.Contains(err.Error(), "--cert-path "+setupCertPath) {
+		t.Fatalf("expected a --cert-path error, got %v", err)
+	}
+}
+
+func TestSetupHostNonInteractiveRejectsCertPath(t *testing.T) {
+	resetSetupTestGlobals(t)
+	setupIsInteractive = func() bool { return false }
+	setupCertPath = "/opt/npm/letsencrypt"
+
+	client := &fakeSetupClient{initialConfig: `{"host":{}}`}
+	err := setupHostWithClient(client)
+	if err == nil || !strings.Contains(err.Error(), "--cert-path requires an interactive terminal") {
+		t.Fatalf("expected interactive terminal error, got %v", err)
+	}
+}
+
+func TestParseSetupCertPath(t *testing.T) {
+	if got, err := parseSetupCertPath("  "); err != nil || got != "" {
+		t.Fatalf("parseSetupCertPath(blank) = %q, %v; want empty", got, err)
+	}
+	if got, err := parseSetupCertPath("/opt/npm/letsencrypt/"); err != nil || got != "/opt/npm/letsencrypt" {
+		t.Fatalf("parseSetupCertPath(absolute) = %q, %v", got, err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := parseSetupCertPath("letsencrypt"); err != nil || got != filepath.Join(wd, "letsencrypt") {
+		t.Fatalf("parseSetupCertPath(relative) = %q, %v", got, err)
 	}
 }
 

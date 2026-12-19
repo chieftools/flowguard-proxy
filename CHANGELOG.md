@@ -9,6 +9,10 @@ release.
 
 ## [Unreleased]
 
+### Added
+
+- `flowguard setup --cert-path` stores a certificate directory as `host.cert_path` instead of discovering one. Discovery only looks for certbot certificates in `/etc/letsencrypt`, so a web server that runs in a container with its own certbot directory needed a symlink. Setup checks the directory first and stops when it holds no usable certificates.
+
 ### Fixed
 
 - Fixed setup offering transparent mode, and choosing it by default, when the web server runs in a container behind a published port. Transparent mode recognizes the web server's replies only when a process on the host sends them, so every request timed out, while the startup check still passed because it tests a listener of its own. Setup and `flowguard network inspect` now report transparent mode as unavailable when a nat rule, such as Docker's or Podman's for a published port, forwards port 80 or 443 of a bind address to an address outside the host, and setup chooses headers mode. A container that uses host networking is unaffected.

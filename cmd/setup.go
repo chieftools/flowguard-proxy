@@ -29,6 +29,8 @@ var (
 	setupAddressPairs     []config.AddressPair
 	setupBindFlag         string
 	setupBindAddrs        []string
+	setupCertPathFlag     string
+	setupCertPath         string
 
 	setupInput  io.Reader = os.Stdin
 	setupOutput io.Writer = os.Stdout
@@ -78,7 +80,12 @@ auto-detected public addresses.
 
 Use --address-pair IPV4=IPV6 for each IPv4/IPv6 bind address pair that
 transparent mode cannot pair automatically, and --address-pair IPV4= for each
-IPv4 bind address that has no IPv6 counterpart.`,
+IPv4 bind address that has no IPv6 counterpart.
+
+Use --cert-path to load certificates from a directory that discovery does not
+look in, such as the certbot config directory of a web server that runs in a
+container. FlowGuard checks the directory, stores it as host.cert_path and
+skips certificate discovery.`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) > 1 {
 			return fmt.Errorf("too many arguments (expected only host key)")
@@ -100,6 +107,13 @@ IPv4 bind address that has no IPv6 counterpart.`,
 		}
 		setupBindAddrs = bindAddrs
 
+		certPath, err := parseSetupCertPath(setupCertPathFlag)
+		if err != nil {
+			log.Printf("[ERROR] Failed to setup host: %v", err)
+			os.Exit(1)
+		}
+		setupCertPath = certPath
+
 		hostKey, discover, err := resolveSetupInvocation(args)
 		if err != nil {
 			log.Printf("[ERROR] Failed to setup host: %v", err)
@@ -116,6 +130,7 @@ IPv4 bind address that has no IPv6 counterpart.`,
 func init() {
 	setupCmd.Flags().BoolVar(&setupDiscover, "discover", false, "Discover and configure certificate or nginx paths even if already configured")
 	setupCmd.Flags().StringVar(&setupBindFlag, "bind", "", "Comma-separated IP addresses to listen on instead of the auto-detected public IPs")
+	setupCmd.Flags().StringVar(&setupCertPathFlag, "cert-path", "", "Certificate directory to use as host.cert_path instead of discovering one, such as a certbot config directory outside /etc/letsencrypt")
 	setupCmd.Flags().StringArrayVar(&setupAddressPairFlags, "address-pair", nil, "IPv4/IPv6 bind address pair for transparent mode, as IPV4=IPV6, or IPV4= for an IPv4-only address (repeatable)")
 	rootCmd.AddCommand(setupCmd)
 }
@@ -262,6 +277,9 @@ func runSetupDiscovery(client setupAPIClient, body []byte, cfg *config.Config, r
 		if len(setupBindAddrs) > 0 {
 			return nil, fmt.Errorf("--bind requires an interactive terminal")
 		}
+		if setupCertPath != "" {
+			return nil, fmt.Errorf("--cert-path requires an interactive terminal")
+		}
 		if certPath == "" && acmePath == "" && nginxConfigPath == "" {
 			warnMissingSetupPaths()
 		}
@@ -273,7 +291,14 @@ func runSetupDiscovery(client setupAPIClient, body []byte, cfg *config.Config, r
 	discoveredCertPath := ""
 	discoveredACMEPath := ""
 	discoveredNginxConfigPath := ""
-	if rediscover || (certPath == "" && acmePath == "" && nginxConfigPath == "") {
+	if setupCertPath != "" {
+		candidate, err := probeSetupCertPath(setupCertPath)
+		if err != nil {
+			return nil, err
+		}
+		printSetupCertPathCandidate(candidate)
+		discoveredCertPath = candidate.path
+	} else if rediscover || (certPath == "" && acmePath == "" && nginxConfigPath == "") {
 		var certCandidate setupDiscoveryCandidate
 		var hasCertCandidate bool
 		var acmeCandidate setupDiscoveryCandidate
@@ -526,6 +551,49 @@ func discoverCertbotCertificatePath() (setupDiscoveryCandidate, bool, []string) 
 	}, true, []string{diagnostic}
 }
 
+// parseSetupCertPath turns the --cert-path value into the absolute path
+// that host.cert_path requires.
+func parseSetupCertPath(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	path, err := filepath.Abs(value)
+	if err != nil {
+		return "", fmt.Errorf("invalid --cert-path %q: %w", value, err)
+	}
+	return path, nil
+}
+
+// probeSetupCertPath checks the --cert-path directory the way discovery
+// checks the directories it finds.
+func probeSetupCertPath(path string) (setupDiscoveryCandidate, error) {
+	summary, err := certmanager.ProbeCertificateDirectorySummary(path)
+	if err != nil {
+		return setupDiscoveryCandidate{}, fmt.Errorf("--cert-path %s: %w", path, err)
+	}
+	kind := "directory"
+	switch {
+	case certmanager.IsDirectAdminRoot(path):
+		kind = "directadmin"
+	case certmanager.IsCertbotRoot(path):
+		kind = "certbot"
+	}
+	return setupDiscoveryCandidate{kind: kind, path: path, summary: summary}, nil
+}
+
+func printSetupCertPathCandidate(candidate setupDiscoveryCandidate) {
+	switch candidate.kind {
+	case "directadmin":
+		fmt.Fprintf(setupOutput, "  ✓ Using DirectAdmin installation from --cert-path: %s\n", candidate.path)
+	case "certbot":
+		fmt.Fprintf(setupOutput, "  ✓ Using certbot certificates from --cert-path: %s\n", candidate.path)
+	default:
+		fmt.Fprintf(setupOutput, "  ✓ Using certificate directory from --cert-path: %s\n", candidate.path)
+	}
+	printSetupCandidateSummary(candidate)
+}
+
 func setupPleskRoots() []string {
 	var roots []string
 	if root, err := readPleskProductRoot(setupPsaConfPath); err == nil && root != "" {
@@ -645,7 +713,10 @@ func printSetupDiscoveryCandidate(candidate setupDiscoveryCandidate) {
 	default:
 		fmt.Fprintf(setupOutput, "  ✓ Discovered server configuration: %s\n", candidate.path)
 	}
+	printSetupCandidateSummary(candidate)
+}
 
+func printSetupCandidateSummary(candidate setupDiscoveryCandidate) {
 	fmt.Fprintf(
 		setupOutput,
 		"    Found %s covering %s.\n",
@@ -688,6 +759,7 @@ func promptYesNoPlain(reader *bufio.Reader, output io.Writer, question string, d
 
 func warnMissingSetupPaths() {
 	fmt.Fprintln(setupOutput, "⚠ FlowGuard is probably unable to start without a valid host.cert_path, host.acme_path, or host.nginx_config_path")
+	fmt.Fprintln(setupOutput, "  Run setup again with --cert-path to use a certificate directory that discovery does not look in.")
 }
 
 func runSetupStep(activeMessage, successMessage string, action func() error) error {
