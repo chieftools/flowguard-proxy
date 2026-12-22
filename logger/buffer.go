@@ -19,9 +19,21 @@ const (
 	defaultShutdownTimeout         = 10 * time.Second
 	defaultInitialRetryDelay       = time.Second
 	defaultMaxRetryDelay           = 5 * time.Minute
+	defaultMaxRetryTime            = 10 * time.Minute
 )
 
 var errSinkClosed = errors.New("log sink is closed")
+
+// temporaryDeliveryError marks a failure that can pass without changing the batch, such as an
+// unreachable endpoint. Only return it when the endpoint recognizes a batch it already stored,
+// because the batch can be sent many times.
+type temporaryDeliveryError struct {
+	message string
+}
+
+func (e *temporaryDeliveryError) Error() string {
+	return e.message
+}
 
 type bufferedLogEntry struct {
 	entry *LogEntry
@@ -326,6 +338,9 @@ type asyncBatchWriterOptions struct {
 	shutdownTimeout   time.Duration
 	initialRetryDelay time.Duration
 	maxRetryDelay     time.Duration
+	// maxRetryTime limits how long a batch is retried after temporary failures. The batch counts
+	// toward maxEntries and maxBytes meanwhile, so retrying does not raise the memory limit.
+	maxRetryTime time.Duration
 }
 
 func defaultAsyncBatchWriterOptions() asyncBatchWriterOptions {
@@ -339,6 +354,7 @@ func defaultAsyncBatchWriterOptions() asyncBatchWriterOptions {
 		shutdownTimeout:   defaultShutdownTimeout,
 		initialRetryDelay: defaultInitialRetryDelay,
 		maxRetryDelay:     defaultMaxRetryDelay,
+		maxRetryTime:      defaultMaxRetryTime,
 	}
 }
 
@@ -387,6 +403,9 @@ func newAsyncBatchWriterWithOptions(kind, name string, send func(context.Context
 	}
 	if options.maxRetryDelay <= 0 {
 		options.maxRetryDelay = defaults.maxRetryDelay
+	}
+	if options.maxRetryTime <= 0 {
+		options.maxRetryTime = defaults.maxRetryTime
 	}
 
 	diagnostics := newSinkDiagnostics()
@@ -491,7 +510,8 @@ func (w *asyncBatchWriter) run() {
 		return true
 	}
 
-	flushBatch := func(ctx context.Context, allowRetry bool) bool {
+	// flushBatch reports false when the writer closes before the batch is delivered or dropped.
+	flushBatch := func() bool {
 		if len(batch) == 0 {
 			return true
 		}
@@ -501,51 +521,38 @@ func (w *asyncBatchWriter) run() {
 			entries[index] = entry.entry
 		}
 
-		err := w.send(ctx, entries)
-		if err == nil {
-			if consecutiveFailures > 0 {
-				w.diagnostics.recordRecovery()
+		started := time.Now()
+		for attempt := 1; ; attempt++ {
+			err := w.send(w.ctx, entries)
+			if err == nil {
+				if consecutiveFailures > 0 {
+					w.diagnostics.recordRecovery()
+				}
+				consecutiveFailures = 0
+				retryDelay = w.options.initialRetryDelay
+				break
 			}
-			consecutiveFailures = 0
-			retryDelay = w.options.initialRetryDelay
-			w.releaseBatch(batch)
-			batch = batch[:0]
-			batchBytes = 0
-			return true
-		}
 
-		consecutiveFailures++
-		w.diagnostics.recordError(err)
-		if !allowRetry {
-			w.diagnostics.recordDeliveryDrop(uint64(len(batch)))
-			w.releaseBatch(batch)
-			batch = batch[:0]
-			batchBytes = 0
-			return true
-		}
-
-		timer := time.NewTimer(retryDelay)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return false
-		case <-timer.C:
-		}
-
-		err = w.send(ctx, entries)
-		if err != nil {
+			consecutiveFailures++
 			w.diagnostics.recordError(err)
-			w.diagnostics.recordDeliveryDrop(uint64(len(batch)))
-			retryDelay *= 2
-			if retryDelay > w.options.maxRetryDelay {
-				retryDelay = w.options.maxRetryDelay
+
+			// The delay carries over to the next batch, so a long outage does not start over at short delays.
+			if attempt > 1 {
+				retryDelay = min(retryDelay*2, w.options.maxRetryDelay)
 			}
-		} else {
-			w.diagnostics.recordRecovery()
-			consecutiveFailures = 0
-			retryDelay = w.options.initialRetryDelay
+
+			if !w.shouldRetry(err, attempt, time.Since(started)+retryDelay) {
+				w.diagnostics.recordDeliveryDrop(uint64(len(batch)))
+				break
+			}
+
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-w.ctx.Done():
+				timer.Stop()
+				return false
+			case <-timer.C:
+			}
 		}
 
 		w.releaseBatch(batch)
@@ -563,7 +570,7 @@ func (w *asyncBatchWriter) run() {
 		case <-w.buffer.ready:
 			if fillBatch() {
 				stopBatchTimer()
-				if !flushBatch(w.ctx, true) {
+				if !flushBatch() {
 					w.finishShutdown(batch)
 					return
 				}
@@ -574,12 +581,23 @@ func (w *asyncBatchWriter) run() {
 			}
 		case <-batchTimerC:
 			batchTimerC = nil
-			if !flushBatch(w.ctx, true) {
+			if !flushBatch() {
 				w.finishShutdown(batch)
 				return
 			}
 		}
 	}
+}
+
+// shouldRetry decides whether a failed batch is sent again, given its age at the next attempt.
+// Temporary failures are retried until the batch gets too old, anything else is retried once.
+func (w *asyncBatchWriter) shouldRetry(err error, attempt int, age time.Duration) bool {
+	var temporary *temporaryDeliveryError
+	if errors.As(err, &temporary) {
+		return age <= w.options.maxRetryTime
+	}
+
+	return attempt == 1
 }
 
 func (w *asyncBatchWriter) finishShutdown(initial []bufferedLogEntry) {

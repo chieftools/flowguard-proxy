@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,13 @@ import (
 )
 
 const FlowGuardIngestCapability = "log_ingest_v1"
+
+const (
+	// Short enough to deliver the buffered entries soon after the gateway is back.
+	ingestMaxRetryDelay = 30 * time.Second
+	// The gateway deduplicates retries by their preparation time, which it accepts for 15 minutes.
+	ingestMaxRetryTime = 10 * time.Minute
+)
 
 // FlowGuardIngestSink delivers structured logs through the shared memory writer.
 type FlowGuardIngestSink struct {
@@ -68,11 +76,19 @@ func NewFlowGuardIngestSink(name string, config map[string]interface{}, userAgen
 		},
 	}
 
-	options := defaultAsyncBatchWriterOptions()
+	options := ingestWriterOptions()
 	options.onBatchReleased = sink.releaseBatch
 	sink.writer = newAsyncBatchWriterWithOptions("flowguard_ingest", name, sink.sendBatch, options)
 
 	return sink, nil
+}
+
+func ingestWriterOptions() asyncBatchWriterOptions {
+	options := defaultAsyncBatchWriterOptions()
+	options.maxRetryDelay = ingestMaxRetryDelay
+	options.maxRetryTime = ingestMaxRetryTime
+
+	return options
 }
 
 func (c FlowGuardIngestSinkConfig) validate() error {
@@ -166,16 +182,24 @@ func (s *FlowGuardIngestSink) sendRequest(ctx context.Context, batch ingestReque
 
 	response, err := s.client.Do(request)
 	if err != nil {
-		return fmt.Errorf("flowguard ingest request failed")
+		return &temporaryDeliveryError{message: "flowguard ingest request failed"}
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("flowguard ingest returned HTTP %d", response.StatusCode)
+		message := fmt.Sprintf("flowguard ingest returned HTTP %d", response.StatusCode)
+		if ingestTemporaryStatus(response.StatusCode) {
+			return &temporaryDeliveryError{message: message}
+		}
+
+		return errors.New(message)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, ingestReceiptMaxBytes+1))
-	if err != nil || len(body) > ingestReceiptMaxBytes {
+	if err != nil {
+		return &temporaryDeliveryError{message: "flowguard ingest receipt was interrupted"}
+	}
+	if len(body) > ingestReceiptMaxBytes {
 		return fmt.Errorf("invalid flowguard ingest receipt size")
 	}
 
@@ -191,6 +215,12 @@ func (s *FlowGuardIngestSink) sendRequest(ctx context.Context, batch ingestReque
 	}
 
 	return nil
+}
+
+// ingestTemporaryStatus covers the statuses the gateway marks as retryable, and those a reverse
+// proxy in front of it returns while the gateway is down.
+func ingestTemporaryStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
 
 type ingestReceipt struct {

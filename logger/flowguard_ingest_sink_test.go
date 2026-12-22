@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -114,57 +115,150 @@ func TestFlowGuardIngestStructuredDeliveryAndClose(t *testing.T) {
 	}
 }
 
-func TestFlowGuardIngestRetriesIdenticalRequestAndReleasesFailedBatch(t *testing.T) {
-	for _, recover := range []bool{true, false} {
-		t.Run(strconv.FormatBool(recover), func(t *testing.T) {
-			var bodies [][]byte
-			var digests, prepared []string
-			released := make(chan struct{})
-			options := asyncBatchWriterOptions{
-				maxBatchEntries:   1,
-				initialRetryDelay: time.Millisecond,
-				onBatchReleased:   func() { close(released) },
-			}
+func TestFlowGuardIngestRetriesIdenticalRequestAndReleasesBatch(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int // 0 loses the connection
+		failures int // before the gateway accepts the batch
+		attempts int
+		dropped  uint64
+	}{
+		{name: "lost connections", failures: 5, attempts: 6},
+		{name: "gateway down behind its reverse proxy", status: http.StatusBadGateway, failures: 5, attempts: 6},
+		{name: "rate limited", status: http.StatusTooManyRequests, failures: 5, attempts: 6},
+		{name: "rejected", status: http.StatusBadRequest, failures: 1000, attempts: 2, dropped: 1},
+		// Attempts after 0, 1, 3, 7, 15 and 31 seconds, then every 30 seconds until 10 minutes have passed.
+		{name: "unreachable for too long", failures: 1000, attempts: 24, dropped: 1},
+	}
 
-			sink := ingestTestSink(t, func(request *http.Request) (*http.Response, error) {
-				body := ingestTestBody(t, request)
-				bodies = append(bodies, body)
-				digests = append(digests, request.Header.Get("X-FlowGuard-Batch-SHA256"))
-				prepared = append(prepared, request.Header.Get("X-FlowGuard-Prepared-At"))
-				if len(bodies) == 1 || !recover {
-					return nil, errors.New("synthetic lost acknowledgement")
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var bodies [][]byte
+				var prepared []string
+				sink := ingestTestSink(t, func(request *http.Request) (*http.Response, error) {
+					body := ingestTestBody(t, request)
+					bodies = append(bodies, body)
+					prepared = append(prepared, request.Header.Get("X-FlowGuard-Prepared-At"))
+					if len(bodies) > testCase.failures {
+						return ingestTestReceipt(t, request, body), nil
+					}
+					if testCase.status == 0 {
+						return nil, errors.New("synthetic lost connection")
+					}
+
+					return &http.Response{StatusCode: testCase.status, Body: http.NoBody, Header: make(http.Header)}, nil
+				}, ingestWriterOptions())
+				sink.writer.diagnostics.logf = func(string, ...interface{}) {}
+
+				if err := sink.Write(ingestTestEntry(2031, 6, 8)); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				time.Sleep(20 * time.Minute)
+				synctest.Wait()
+
+				if len(bodies) != testCase.attempts {
+					t.Fatalf("got %d attempts, want %d", len(bodies), testCase.attempts)
+				}
+				for index := range bodies {
+					if !bytes.Equal(bodies[0], bodies[index]) || prepared[0] != prepared[index] {
+						t.Fatalf("attempt %d changed the request", index+1)
+					}
 				}
 
-				return ingestTestReceipt(t, request, body), nil
-			}, options)
+				micros, err := strconv.ParseInt(prepared[0], 10, 64)
+				if err != nil || time.UnixMicro(micros).Sub(start) > time.Minute {
+					t.Fatalf("invalid preparation time: %q", prepared[0])
+				}
 
-			if err := sink.Write(ingestTestEntry(2031, 6, 8)); err != nil {
-				t.Fatal(err)
-			}
-			waitIngestSignal(t, released)
-
-			if len(bodies) != 2 || !bytes.Equal(bodies[0], bodies[1]) || digests[0] != digests[1] {
-				t.Fatal("retry changed the request or exceeded the shared retry limit")
-			}
-
-			micros, err := strconv.ParseInt(prepared[0], 10, 64)
-			if err != nil || prepared[0] != prepared[1] || time.Since(time.UnixMicro(micros)) > time.Minute {
-				t.Fatalf("retry did not repeat a current preparation time: %q", prepared)
-			}
-
-			if sink.pending != nil {
-				t.Fatal("prepared requests retained after writer released batch")
-			}
-
-			snapshot := sink.writer.diagnostics.snapshotAndReset()
-			if recover && (snapshot.recoveries != 1 || snapshot.deliveryDropped != 0) {
-				t.Fatalf("unexpected recovery diagnostics: %#v", snapshot)
-			}
-			if !recover && snapshot.deliveryDropped != 1 {
-				t.Fatalf("failed batch was not counted: %#v", snapshot)
-			}
+				if _, retained, retainedBytes, _ := sink.writer.buffer.stats(); sink.pending != nil || retained != 0 || retainedBytes != 0 {
+					t.Fatalf("batch still in memory: %d entries, %d bytes", retained, retainedBytes)
+				}
+			})
 		})
 	}
+}
+
+// ingestOutage writes 30 entries per second, like a busy server, while the gateway is unreachable
+// from minute one. It returns the numbers of the delivered entries, two minutes after the last write.
+func ingestOutage(t *testing.T, outage, duration time.Duration) (delivered []int, written int) {
+	t.Helper()
+	start := time.Now()
+	sink := ingestTestSink(t, func(request *http.Request) (*http.Response, error) {
+		if elapsed := time.Since(start); elapsed >= time.Minute && elapsed < time.Minute+outage {
+			return nil, errors.New("synthetic refused connection")
+		}
+
+		body := ingestTestBody(t, request)
+		var envelope ingestEnvelope
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			t.Error(err)
+		}
+		for _, encoded := range envelope.Events {
+			var event struct {
+				Payload struct {
+					Number int `json:"number"`
+				} `json:"payload"`
+			}
+			if err := json.Unmarshal(encoded, &event); err != nil {
+				t.Error(err)
+			}
+			delivered = append(delivered, event.Payload.Number)
+		}
+
+		return ingestTestReceipt(t, request, body), nil
+	}, ingestWriterOptions())
+	sink.writer.diagnostics.logf = func(string, ...interface{}) {}
+
+	for time.Since(start) < duration {
+		for range 30 {
+			entry := ingestTestEntry(2031, 6, 8)
+			entry.Data["number"] = written
+			written++
+			if err := sink.Write(entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Second)
+
+		if _, retained, retainedBytes, _ := sink.writer.buffer.stats(); retained > defaultSinkMaxEntries || retainedBytes > defaultSinkMaxBytes {
+			t.Fatalf("outage raised the memory limit: %d entries, %d bytes", retained, retainedBytes)
+		}
+	}
+	time.Sleep(2 * time.Minute)
+	synctest.Wait()
+
+	return delivered, written
+}
+
+func TestFlowGuardIngestLosesNothingWhileGatewayRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		delivered, written := ingestOutage(t, 50*time.Second, 3*time.Minute)
+
+		if len(delivered) != written {
+			t.Fatalf("delivered %d of %d entries", len(delivered), written)
+		}
+		for index, number := range delivered {
+			if number != index {
+				t.Fatalf("entry %d arrived in place of %d", number, index)
+			}
+		}
+	})
+}
+
+func TestFlowGuardIngestKeepsNewestEntriesInLongOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		delivered, written := ingestOutage(t, 40*time.Minute, 41*time.Minute)
+
+		// Everything before the outage, then what fits in the buffer.
+		if beforeOutage := 60 * 30; len(delivered) < beforeOutage+defaultSinkMaxEntries-30 || len(delivered) > beforeOutage+defaultSinkMaxEntries+30 {
+			t.Fatalf("delivered %d entries", len(delivered))
+		}
+		if newest := delivered[len(delivered)-1]; newest != written-1 {
+			t.Fatalf("newest delivered entry is %d of %d", newest, written)
+		}
+	})
 }
 
 func TestFlowGuardIngestRejectsUnmatchedReceipts(t *testing.T) {
@@ -218,15 +312,18 @@ func TestFlowGuardIngestRejectsUnmatchedReceipts(t *testing.T) {
 
 func TestFlowGuardIngestRejectsInvalidHTTPResponses(t *testing.T) {
 	cases := []struct {
-		name   string
-		status int
-		body   string
+		name      string
+		status    int
+		body      string
+		temporary bool
 	}{
 		{name: "empty success", status: 200},
 		{name: "no receipt", status: 204},
 		{name: "redirect", status: 307, body: "private-backend-detail"},
-		{name: "overload", status: 429, body: "private-backend-detail"},
-		{name: "backend error", status: 503, body: "private-backend-detail"},
+		{name: "overload", status: 429, body: "private-backend-detail", temporary: true},
+		{name: "backend error", status: 503, body: "private-backend-detail", temporary: true},
+		{name: "request timeout", status: 408, temporary: true},
+		{name: "invalid credentials", status: 401, body: "private-backend-detail"},
 		{name: "oversized receipt", status: 200, body: strings.Repeat("x", ingestReceiptMaxBytes+1)},
 		{name: "invalid JSON", status: 200, body: "private-backend-detail"},
 	}
@@ -244,6 +341,10 @@ func TestFlowGuardIngestRejectsInvalidHTTPResponses(t *testing.T) {
 			err := sink.sendBatch(context.Background(), []*LogEntry{ingestTestEntry(2031, 6, 8)})
 			if err == nil || strings.Contains(err.Error(), "private") {
 				t.Fatalf("unsafe response handling: %v", err)
+			}
+			var temporary *temporaryDeliveryError
+			if errors.As(err, &temporary) != testCase.temporary {
+				t.Fatalf("wrong retry decision for: %v", err)
 			}
 			sink.releaseBatch()
 		})

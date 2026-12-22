@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -187,6 +188,29 @@ func TestAsyncBatchWriterDoesNotBlockWhenDeliveryStalls(t *testing.T) {
 	if !closed || queued != 0 || retained != 0 || bytes != 0 {
 		t.Fatalf("writer did not release its buffer: closed=%v queued=%d retained=%d bytes=%d", closed, queued, retained, bytes)
 	}
+}
+
+// Endpoints that cannot recognize a repeated batch would store it many times.
+func TestAsyncBatchWriterRetriesOtherFailuresOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		writer := newAsyncBatchWriter("synthetic", "failing", func(context.Context, []*LogEntry) error {
+			attempts++
+			return errors.New("synthetic failure")
+		})
+		writer.diagnostics.logf = func(string, ...interface{}) {}
+		defer writer.Close()
+
+		if err := writer.Write(testLogEntry("event")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+
+		if _, retained, _, _ := writer.buffer.stats(); attempts != 2 || retained != 0 {
+			t.Fatalf("attempts=%d retained=%d", attempts, retained)
+		}
+	})
 }
 
 func TestAsyncBatchWriterBoundsLargeEntries(t *testing.T) {
