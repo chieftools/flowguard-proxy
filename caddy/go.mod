@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/caddyserver/caddy/v2 v2.11.9
-	go.chief.tools/flowguard-proxy v0.34.0
+	go.chief.tools/flowguard-proxy v0.35.0
 	go.uber.org/zap v1.28.0
 )
 

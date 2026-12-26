@@ -9,6 +9,8 @@ release.
 
 ## [Unreleased]
 
+## [0.35.0]
+
 ### Added
 
 - `flowguard setup --cert-path` stores a certificate directory as `host.cert_path` instead of discovering one. Discovery only looks for certbot certificates in `/etc/letsencrypt`, so a web server that runs in a container with its own certbot directory needed a symlink. Setup checks the directory first and stops when it holds no usable certificates.
@@ -897,7 +899,8 @@ _No source changes; this release republishes 0.3.5._
 
 _Initial release._
 
-[Unreleased]: https://github.com/chieftools/flowguard-proxy/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/chieftools/flowguard-proxy/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/chieftools/flowguard-proxy/releases/tag/v0.35.0
 [0.34.0]: https://github.com/chieftools/flowguard-proxy/releases/tag/v0.34.0
 [0.33.5]: https://github.com/chieftools/flowguard-proxy/releases/tag/v0.33.5
 [0.33.4]: https://github.com/chieftools/flowguard-proxy/releases/tag/v0.33.4
