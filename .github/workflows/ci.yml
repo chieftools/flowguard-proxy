@@ -86,7 +86,7 @@ jobs:
       - name: Build Caddy with the plugin
         working-directory: .
         run: |
-          go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.7 \
+          go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 \
             --output "${RUNNER_TEMP}/caddy" \
             --with go.chief.tools/flowguard-proxy/caddy=./caddy \
             --replace go.chief.tools/flowguard-proxy=.
