@@ -22,8 +22,8 @@ import (
 	"go.chief.tools/flowguard-proxy/api"
 	"go.chief.tools/flowguard-proxy/config"
 	"go.chief.tools/flowguard-proxy/fail2ban"
-	"go.chief.tools/flowguard-proxy/initsys"
-	"go.chief.tools/flowguard-proxy/proxy"
+	"go.chief.tools/flowguard-proxy/standalone/initsys"
+	"go.chief.tools/flowguard-proxy/standalone/proxy"
 )
 
 func resetSetupTestGlobals(t *testing.T) {

@@ -68,7 +68,7 @@ git clone https://github.com/chieftools/flowguard-proxy.git
 cd flowguard-proxy
 
 # Build for current platform
-go build -o flowguard .
+go build -C standalone -o ../flowguard .
 ```
 
 ### Quick install
@@ -1149,10 +1149,21 @@ flowguard iplist blocklist contains 192.168.1.1
 
 ## Development
 
+The repository holds three Go modules, so the standalone proxy and Caddy can
+each use their own versions of dependencies such as `quic-go`:
+
+- the root module has the packages both share, such as the rule engine
+- `standalone/` has the `flowguard` binary
+- `caddy/` has the Caddy plugin
+
 ### Run tests
+
+`./...` does not reach into nested modules, so run the tests of each module:
 
 ```bash
 go test ./...
+(cd standalone && go test ./...)
+(cd caddy && go test ./...)
 ```
 
 On Linux, run the privileged transparent-source round-trip in an isolated network namespace:

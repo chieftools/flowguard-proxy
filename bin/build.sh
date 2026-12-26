@@ -20,7 +20,8 @@ case "${TARGET}" in
         ;;
 esac
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}"
 
 export CGO_ENABLED=0
 
@@ -30,7 +31,7 @@ LDFLAGS="-s -w -X main.Version=${VERSION}"
 build() {
     local goos="$1" goarch="$2" output="$3"
     echo "Building FlowGuard ${VERSION} for ${goos}/${goarch}..."
-    GOOS="${goos}" GOARCH="${goarch}" go build "${BUILD_FLAGS[@]}" -ldflags="${LDFLAGS}" -o "${output}" .
+    GOOS="${goos}" GOARCH="${goarch}" go build -C standalone "${BUILD_FLAGS[@]}" -ldflags="${LDFLAGS}" -o "${ROOT_DIR}/${output}" .
 }
 
 if [ "${TARGET}" = all ] || [ "${TARGET}" = native ]; then

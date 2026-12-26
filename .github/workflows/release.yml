@@ -37,6 +37,9 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
+          cache-dependency-path: |
+            go.sum
+            standalone/go.sum
 
       - name: Get version
         id: version
@@ -79,6 +82,7 @@ jobs:
         run: |
           # A tag push does not wait for CI, so test the release commit here.
           go test -count=1 ./...
+          (cd standalone && go test -count=1 ./...)
           (cd caddy && go test -count=1 ./...)
 
       - name: Install package build tools

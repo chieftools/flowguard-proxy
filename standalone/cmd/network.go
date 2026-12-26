@@ -3,7 +3,7 @@ package cmd
 import (
 	"fmt"
 
-	"go.chief.tools/flowguard-proxy/proxy"
+	"go.chief.tools/flowguard-proxy/standalone/proxy"
 
 	"github.com/spf13/cobra"
 )

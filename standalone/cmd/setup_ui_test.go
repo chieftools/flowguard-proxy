@@ -11,7 +11,7 @@ import (
 
 	"go.chief.tools/flowguard-proxy/api"
 	"go.chief.tools/flowguard-proxy/config"
-	"go.chief.tools/flowguard-proxy/proxy"
+	"go.chief.tools/flowguard-proxy/standalone/proxy"
 
 	"charm.land/huh/v2"
 )

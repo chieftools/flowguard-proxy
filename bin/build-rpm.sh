@@ -55,7 +55,7 @@ install -m 0755 packaging/flowguard.init "${RPMBUILD_DIR}/SOURCES/flowguard.init
 # Build the binary into SOURCES, since rpm 4.20 and later builds in a
 # per-package subdirectory of %{_builddir}
 echo -e "${YELLOW}Building FlowGuard binary...${NC}"
-CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH} go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -tags netgo,osusergo -buildvcs=false -o "${RPMBUILD_DIR}/SOURCES/flowguard" .
+CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH} go build -C standalone -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -tags netgo,osusergo -buildvcs=false -o "${RPMBUILD_DIR}/SOURCES/flowguard" .
 
 # Create default configuration file
 echo -e "${YELLOW}Creating default configuration...${NC}"

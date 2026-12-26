@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"go.chief.tools/flowguard-proxy/api"
-	"go.chief.tools/flowguard-proxy/certmanager"
 	"go.chief.tools/flowguard-proxy/config"
 	"go.chief.tools/flowguard-proxy/fail2ban"
-	"go.chief.tools/flowguard-proxy/initsys"
-	"go.chief.tools/flowguard-proxy/proxy"
+	"go.chief.tools/flowguard-proxy/standalone/certmanager"
+	"go.chief.tools/flowguard-proxy/standalone/initsys"
+	"go.chief.tools/flowguard-proxy/standalone/proxy"
 
 	"github.com/spf13/cobra"
 )

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"go.chief.tools/flowguard-proxy/certmanager"
 	"go.chief.tools/flowguard-proxy/config"
+	"go.chief.tools/flowguard-proxy/standalone/certmanager"
 )
 
 type ResolvedAddressPair struct {

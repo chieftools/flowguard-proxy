@@ -14,6 +14,11 @@ release.
 - `flowguard setup --cert-path` stores a certificate directory as `host.cert_path` instead of discovering one. Discovery only looks for certbot certificates in `/etc/letsencrypt`, so a web server that runs in a container with its own certbot directory needed a symlink. Setup checks the directory first and stops when it holds no usable certificates.
 - The new `server.upstream.max_idle_conns_per_host` setting changes how many idle connections per site FlowGuard keeps open to the web server in headers mode. The default stays 32. A higher limit lets a busy site behind NGINX reuse its connections instead of opening new ones, but leave it alone for a web server that uses a whole worker for every idle connection, such as Apache with the prefork MPM. See [Idle connections to the web server](README.md#idle-connections-to-the-web-server).
 
+### Changed
+
+- Updated the HTTP/3 library of the standalone proxy, quic-go, to 0.67.0. It rejects HTTP/3 requests whose `:scheme` is not `http` or `https`, which could pass an authority with user info on as the request's host, and fixes stalled connections and failed handshakes with long certificate chains.
+- The standalone proxy is now its own Go module in `standalone/`, so its dependencies no longer have to match what the current Caddy release supports. Building from source now takes `go build -C standalone -o ../flowguard .`. The packages and the Caddy plugin install as before.
+
 ### Fixed
 
 - Fixed request logs getting lost when the FlowGuard log endpoint is briefly unreachable, for example while it restarts. A batch was dropped after one retry, now FlowGuard keeps retrying it for up to 10 minutes, at most 30 seconds apart. Memory use stays within the existing limit of 10,000 entries or 128 MiB: in a longer outage the oldest entries make room for new ones. Batches the endpoint rejects are still retried once.

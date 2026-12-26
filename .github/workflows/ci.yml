@@ -29,9 +29,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            standalone/go.sum
 
       - name: Verify dependencies
-        run: go mod verify
+        run: |
+          go mod verify
+          go -C standalone mod verify
 
       - name: Check formatting
         run: |
@@ -43,16 +48,22 @@ jobs:
           fi
 
       - name: Run go vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go -C standalone vet ./...
 
       - name: Run tests
-        run: go test -race -count=1 ./...
+        run: |
+          go test -race -count=1 ./...
+          go -C standalone test -race -count=1 ./...
 
       - name: Test transparent upstream networking
         run: ./bin/test-transparent-upstream.sh
 
       - name: Build
-        run: go build -trimpath ./...
+        run: |
+          go build -trimpath ./...
+          go -C standalone build -trimpath ./...
 
   caddy:
     name: Caddy plugin

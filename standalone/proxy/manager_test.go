@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"go.chief.tools/flowguard-proxy/certmanager"
 	"go.chief.tools/flowguard-proxy/config"
 	"go.chief.tools/flowguard-proxy/fail2ban"
 	"go.chief.tools/flowguard-proxy/middleware"
-	"go.chief.tools/flowguard-proxy/updater"
+	"go.chief.tools/flowguard-proxy/standalone/certmanager"
+	"go.chief.tools/flowguard-proxy/standalone/updater"
 )
 
 func boolPtr(v bool) *bool {

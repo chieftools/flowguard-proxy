@@ -49,7 +49,7 @@ echo "/etc/init.d/flowguard" > "${DEB_DIR}/DEBIAN/conffiles"
 
 # Build the binary
 echo -e "${YELLOW}Building FlowGuard binary...${NC}"
-CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH} go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -tags netgo,osusergo -buildvcs=false -o "${DEB_DIR}/usr/bin/flowguard" .
+CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH} go build -C standalone -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -tags netgo,osusergo -buildvcs=false -o "${DEB_DIR}/usr/bin/flowguard" .
 
 # Create default configuration file. postinst installs it as
 # /etc/flowguard/config.json; it is not a conffile, see postinst.

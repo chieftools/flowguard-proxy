@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 
-	"go.chief.tools/flowguard-proxy/initsys"
+	"go.chief.tools/flowguard-proxy/standalone/initsys"
 )
 
 // maximumChangeOutput bounds the package manager output kept for an error.

@@ -2,19 +2,31 @@
 
 set -e
 
-echo "==> Updating direct dependencies..."
-go get -u ./...
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-echo ""
-echo "==> Tidying go.mod and go.sum..."
+echo "==> Updating the shared packages..."
+go get -u ./...
 go mod tidy
+
+# The standalone proxy is a nested module that ./... does not reach. Its go.mod
+# replaces the root module with ../, so keep its placeholder version.
+echo ""
+echo "==> Updating the standalone proxy..."
+(
+    cd standalone
+    go get -u ./...
+    go mod edit -require=go.chief.tools/flowguard-proxy@v0.0.0
+    go mod tidy
+)
 
 echo ""
 echo "==> Outdated direct dependencies:"
-go list -m -u -mod=mod -f '{{if and (not .Indirect) .Update}}{{.Path}}: {{.Version}} -> {{.Update.Version}}{{end}}' all 2>/dev/null | grep -v '^$' || echo "All direct dependencies are up to date."
+for module in . standalone; do
+    (cd "${module}" && go list -m -u -mod=mod -f '{{if and (not .Indirect) (not .Replace) .Update}}{{.Path}}: {{.Version}} -> {{.Update.Version}}{{end}}' all 2>/dev/null | grep -v '^$') || echo "All direct dependencies of ${module} are up to date."
+done
 
-# The Caddy plugin is a nested module that ./... does not reach. Tidying it
-# raises the dependencies it shares with the root module to the versions above.
+# The Caddy plugin is a nested module too. Tidying it raises the dependencies it
+# shares with the root module to the versions above.
 # Caddy itself is not updated here because CI builds it at a pinned version.
 echo ""
 echo "==> Tidying the Caddy plugin module..."

@@ -22,7 +22,8 @@ fi
 
 TEST_BINARY="$(mktemp /tmp/flowguard-transparent-test.XXXXXX)"
 trap 'rm -f "${TEST_BINARY}"' EXIT
-go test -c -o "${TEST_BINARY}" ./proxy
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+go test -C "${ROOT_DIR}/standalone" -c -o "${TEST_BINARY}" ./proxy
 
 "${RUNNER[@]}" --net --mount --mount-proc bash -c '
 set -euo pipefail

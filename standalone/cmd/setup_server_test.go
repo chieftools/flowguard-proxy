@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"go.chief.tools/flowguard-proxy/config"
-	"go.chief.tools/flowguard-proxy/proxy"
+	"go.chief.tools/flowguard-proxy/standalone/proxy"
 )
 
 func TestPromptSetupServerConfigurationDefaultsToTransparentWhenReady(t *testing.T) {

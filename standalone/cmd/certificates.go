@@ -5,8 +5,8 @@ import (
 	"log"
 	"os"
 
-	"go.chief.tools/flowguard-proxy/certmanager"
 	"go.chief.tools/flowguard-proxy/config"
+	"go.chief.tools/flowguard-proxy/standalone/certmanager"
 
 	"github.com/spf13/cobra"
 )

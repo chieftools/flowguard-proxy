@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"go.chief.tools/flowguard-proxy/cmd"
+	"go.chief.tools/flowguard-proxy/standalone/cmd"
 )
 
 var Version string

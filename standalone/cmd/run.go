@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"go.chief.tools/flowguard-proxy/config"
-	"go.chief.tools/flowguard-proxy/logfile"
-	"go.chief.tools/flowguard-proxy/proxy"
-	"go.chief.tools/flowguard-proxy/systemdnotify"
-	"go.chief.tools/flowguard-proxy/updater"
+	"go.chief.tools/flowguard-proxy/standalone/logfile"
+	"go.chief.tools/flowguard-proxy/standalone/proxy"
+	"go.chief.tools/flowguard-proxy/standalone/systemdnotify"
+	"go.chief.tools/flowguard-proxy/standalone/updater"
 
 	"github.com/spf13/cobra"
 )
