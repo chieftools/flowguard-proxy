@@ -9,6 +9,11 @@ const (
 	UpstreamClientIPModeHeaders     = "headers"
 	UpstreamClientIPModeTransparent = "transparent"
 
+	// DefaultUpstreamMaxIdleConnsPerHost stays low because an idle connection
+	// occupies a whole worker of some web servers, such as Apache with the
+	// prefork MPM, until their keep-alive timeout.
+	DefaultUpstreamMaxIdleConnsPerHost = 32
+
 	DefaultTransparentFWMark          = uint32(17991)
 	DefaultTransparentRouteTable      = uint32(17991)
 	DefaultTransparentRulePriority    = uint32(17991)
@@ -71,6 +76,15 @@ func (c *Config) UpstreamClientIPMode() string {
 	return c.Server.Upstream.ClientIPMode
 }
 
+// UpstreamMaxIdleConnsPerHost returns how many idle connections to each site
+// the connection pool shared by all clients keeps.
+func (c *Config) UpstreamMaxIdleConnsPerHost() int {
+	if c == nil || c.Server == nil || c.Server.Upstream == nil || c.Server.Upstream.MaxIdleConnsPerHost == 0 {
+		return DefaultUpstreamMaxIdleConnsPerHost
+	}
+	return c.Server.Upstream.MaxIdleConnsPerHost
+}
+
 func (c *Config) TransparentUpstreamSettings() TransparentUpstreamSettings {
 	settings := TransparentUpstreamSettings{
 		FWMark:                DefaultTransparentFWMark,
@@ -116,6 +130,10 @@ func validateUpstreamConfig(cfg *Config) error {
 	mode := cfg.UpstreamClientIPMode()
 	if mode != UpstreamClientIPModeHeaders && mode != UpstreamClientIPModeTransparent {
 		return fmt.Errorf("server.upstream.client_ip_mode must be %q or %q", UpstreamClientIPModeHeaders, UpstreamClientIPModeTransparent)
+	}
+
+	if upstream.MaxIdleConnsPerHost < 0 {
+		return fmt.Errorf("server.upstream.max_idle_conns_per_host must be greater than zero")
 	}
 
 	transparent := upstream.Transparent

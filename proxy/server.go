@@ -67,6 +67,9 @@ type ServerConfig struct {
 	transparentPool *transparentTransportPool
 	addressPairs    AddressPairResolution
 	upstreamHeaders *atomic.Pointer[config.UpstreamHeaderSettings]
+	// maxIdleConnsPerHost is how many idle connections to each site the
+	// ordinary upstream transport keeps, 0 for the default.
+	maxIdleConnsPerHost int
 	// loadBalancer reports whether a peer is a layer 4 load balancer that may
 	// set the client address with a PROXY protocol header.
 	loadBalancer func(netip.Addr) bool

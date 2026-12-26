@@ -57,6 +57,7 @@ type Manager struct {
 	upstreamMode           string
 	upstreamModeOverride   string
 	upstreamSettings       config.TransparentUpstreamSettings
+	maxIdleConnsPerHost    int
 	addressPairs           AddressPairResolution
 	transparentPool        *transparentTransportPool
 	transparentNet         *transparentNetworkManager
@@ -165,6 +166,7 @@ func NewManager(configMgr *config.Manager, cfg *Config) (*Manager, error) {
 		upstreamMode:           upstreamMode,
 		upstreamModeOverride:   cfg.UpstreamClientIPMode,
 		upstreamSettings:       upstreamSettings,
+		maxIdleConnsPerHost:    configMgr.GetConfig().UpstreamMaxIdleConnsPerHost(),
 		addressPairs:           addressPairs,
 		transparentPool:        transparentPool,
 		transparentNet:         transparentNet,
@@ -264,6 +266,9 @@ func (p *Manager) handleServerConfigChange(newConfig *config.Config) {
 	newUpstreamSettings := newConfig.TransparentUpstreamSettings()
 	if newUpstreamMode != p.upstreamMode || !reflect.DeepEqual(newUpstreamSettings, p.upstreamSettings) {
 		log.Printf("[server] Upstream client IP settings changed; restart FlowGuard to apply them")
+	}
+	if newConfig.UpstreamMaxIdleConnsPerHost() != p.maxIdleConnsPerHost {
+		log.Printf("[server] Upstream idle connection limit changed; restart FlowGuard to apply it")
 	}
 
 	p.serverMu.Lock()
@@ -653,18 +658,19 @@ func (p *Manager) startServers(protocols config.ProtocolSettings, advertiseHTTP3
 			}
 
 			httpServer := NewServer(&ServerConfig{
-				scheme:          "http",
-				altSvc:          advertiseHTTP3,
-				verbose:         p.config.Verbose,
-				bindAddr:        bindAddr,
-				bindPort:        p.config.HTTPPort,
-				redirPort:       httpRedirPort,
-				protocols:       &protocols,
-				middleware:      p.middlewareChain,
-				transparentPool: p.transparentPool,
-				addressPairs:    p.addressPairs,
-				upstreamHeaders: p.upstreamHeaderSettings,
-				loadBalancer:    p.configManager.IsProxyProtocolPeer,
+				scheme:              "http",
+				altSvc:              advertiseHTTP3,
+				verbose:             p.config.Verbose,
+				bindAddr:            bindAddr,
+				bindPort:            p.config.HTTPPort,
+				redirPort:           httpRedirPort,
+				protocols:           &protocols,
+				middleware:          p.middlewareChain,
+				transparentPool:     p.transparentPool,
+				addressPairs:        p.addressPairs,
+				upstreamHeaders:     p.upstreamHeaderSettings,
+				loadBalancer:        p.configManager.IsProxyProtocolPeer,
+				maxIdleConnsPerHost: p.maxIdleConnsPerHost,
 			})
 			started = append(started, httpServer)
 
@@ -679,18 +685,19 @@ func (p *Manager) startServers(protocols config.ProtocolSettings, advertiseHTTP3
 		}
 
 		httpsServer := NewServer(&ServerConfig{
-			scheme:          "https",
-			altSvc:          advertiseHTTP3,
-			verbose:         p.config.Verbose,
-			bindAddr:        bindAddr,
-			bindPort:        p.config.HTTPSPort,
-			redirPort:       httpsRedirPort,
-			protocols:       &protocols,
-			middleware:      p.middlewareChain,
-			transparentPool: p.transparentPool,
-			addressPairs:    p.addressPairs,
-			upstreamHeaders: p.upstreamHeaderSettings,
-			loadBalancer:    p.configManager.IsProxyProtocolPeer,
+			scheme:              "https",
+			altSvc:              advertiseHTTP3,
+			verbose:             p.config.Verbose,
+			bindAddr:            bindAddr,
+			bindPort:            p.config.HTTPSPort,
+			redirPort:           httpsRedirPort,
+			protocols:           &protocols,
+			middleware:          p.middlewareChain,
+			transparentPool:     p.transparentPool,
+			addressPairs:        p.addressPairs,
+			upstreamHeaders:     p.upstreamHeaderSettings,
+			loadBalancer:        p.configManager.IsProxyProtocolPeer,
+			maxIdleConnsPerHost: p.maxIdleConnsPerHost,
 		})
 		started = append(started, httpsServer)
 

@@ -167,6 +167,12 @@
                     "default": "headers",
                     "description": "Use forwarding headers or Linux transparent source sockets to expose the validated client IP to backends"
                 },
+                "max_idle_conns_per_host": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 32,
+                    "description": "Idle connections to each site that the pool shared by all clients in headers mode keeps open to the web server. All sites together keep up to twice as many, and at least 200"
+                },
                 "headers": {
                     "$ref": "#/definitions/upstream_headers_config"
                 },

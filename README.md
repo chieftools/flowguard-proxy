@@ -415,6 +415,34 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
+#### Idle connections to the web server
+
+In `headers` mode all clients share one pool of connections to the web server.
+It keeps up to 32 idle connections per site. At a high request rate with many
+requests at the same time, FlowGuard then keeps closing and opening
+connections, which costs CPU. Raise the limit when the web server can hold more
+idle connections:
+
+```json
+{
+  "server": {
+    "upstream": {
+      "max_idle_conns_per_host": 512
+    }
+  }
+}
+```
+
+All sites together keep up to twice this number, and at least 200, per bind
+address for HTTP and for HTTPS. Restart FlowGuard after changing it.
+
+> [!WARNING]
+> Keep the default for web servers that use a whole worker for every idle
+> connection, such as Apache with the prefork MPM. Idle connections can then
+> occupy all workers, and other requests wait until the web server's keep-alive
+> timeout closes them. NGINX and Apache with the event MPM do not have this
+> problem.
+
 ### Transparent upstream client IP
 
 On a same-host Linux deployment, `transparent` mode uses the validated client IP
@@ -495,7 +523,10 @@ Transparent mode:
 - Keeps up to `max_idle_conns_per_client` idle connections per site in each
   client's pool, 8 by default, so a burst of parallel requests reuses them on
   the next burst. The web server's own keep-alive timeout still closes idle
-  connections.
+  connections. This adds up over all clients, so lower it to 1 or 2 for a web
+  server that uses a whole worker for every idle connection, such as Apache with
+  the prefork MPM. `max_idle_conns_per_host` only applies to requests that fall
+  back to headers in this mode.
 - Treats upstream mode, mark, table, pool, and address-pair settings as
   startup-only. Restart FlowGuard after changing them.
 

@@ -50,6 +50,17 @@ func TestTransparentUpstreamSettingsOverrides(t *testing.T) {
 	}
 }
 
+func TestUpstreamMaxIdleConnsPerHost(t *testing.T) {
+	if got := (&Config{}).UpstreamMaxIdleConnsPerHost(); got != DefaultUpstreamMaxIdleConnsPerHost {
+		t.Fatalf("default = %d, want %d", got, DefaultUpstreamMaxIdleConnsPerHost)
+	}
+
+	cfg := &Config{Server: &ServerConfig{Upstream: &UpstreamConfig{MaxIdleConnsPerHost: 512}}}
+	if got := cfg.UpstreamMaxIdleConnsPerHost(); got != 512 {
+		t.Fatalf("configured = %d, want 512", got)
+	}
+}
+
 func TestValidateUpstreamConfig(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -81,6 +92,11 @@ func TestValidateUpstreamConfig(t *testing.T) {
 			name:     "unknown mode",
 			upstream: &UpstreamConfig{ClientIPMode: "automatic"},
 			wantErr:  "client_ip_mode",
+		},
+		{
+			name:     "negative idle connections per host",
+			upstream: &UpstreamConfig{MaxIdleConnsPerHost: -1},
+			wantErr:  "max_idle_conns_per_host",
 		},
 		{
 			name: "negative idle connections per client",

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.chief.tools/flowguard-proxy/config"
 	"go.chief.tools/flowguard-proxy/middleware"
 )
 
@@ -27,6 +28,10 @@ const (
 	upstreamKeepAlive       = 30 * time.Second
 	upstreamIdleConnTimeout = 90 * time.Second
 	upstreamForceAttemptH2  = false
+
+	// upstreamMinIdleConns is how many idle connections the ordinary transport
+	// may keep for all sites together, however low the limit per site is.
+	upstreamMinIdleConns = 200
 )
 
 var errUpstreamCircuitOpen = errors.New("upstream temporarily unavailable")
@@ -587,6 +592,10 @@ func (s *Server) newUpstreamTransport() http.RoundTripper {
 
 func (s *Server) newOrdinaryUpstreamTransport(pinSource bool) *http.Transport {
 	dialer := newUpstreamDialer(s.config.bindAddr, pinSource)
+	maxIdleConnsPerHost := s.config.maxIdleConnsPerHost
+	if maxIdleConnsPerHost == 0 {
+		maxIdleConnsPerHost = config.DefaultUpstreamMaxIdleConnsPerHost
+	}
 
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -594,8 +603,8 @@ func (s *Server) newOrdinaryUpstreamTransport(pinSource bool) *http.Transport {
 		},
 		ForceAttemptHTTP2:     upstreamForceAttemptH2,
 		TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
-		MaxIdleConns:          200,
-		MaxIdleConnsPerHost:   32,
+		MaxIdleConns:          max(upstreamMinIdleConns, 2*maxIdleConnsPerHost),
+		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		IdleConnTimeout:       upstreamIdleConnTimeout,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,

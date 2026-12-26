@@ -12,6 +12,7 @@ release.
 ### Added
 
 - `flowguard setup --cert-path` stores a certificate directory as `host.cert_path` instead of discovering one. Discovery only looks for certbot certificates in `/etc/letsencrypt`, so a web server that runs in a container with its own certbot directory needed a symlink. Setup checks the directory first and stops when it holds no usable certificates.
+- The new `server.upstream.max_idle_conns_per_host` setting changes how many idle connections per site FlowGuard keeps open to the web server in headers mode. The default stays 32. A higher limit lets a busy site behind NGINX reuse its connections instead of opening new ones, but leave it alone for a web server that uses a whole worker for every idle connection, such as Apache with the prefork MPM. See [Idle connections to the web server](README.md#idle-connections-to-the-web-server).
 
 ### Fixed
 

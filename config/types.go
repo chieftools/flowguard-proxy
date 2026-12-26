@@ -55,9 +55,12 @@ type ProtocolsConfig struct {
 }
 
 type UpstreamConfig struct {
-	ClientIPMode string                     `json:"client_ip_mode,omitempty"`
-	Headers      *UpstreamHeadersConfig     `json:"headers,omitempty"`
-	Transparent  *TransparentUpstreamConfig `json:"transparent,omitempty"`
+	ClientIPMode string `json:"client_ip_mode,omitempty"`
+	// MaxIdleConnsPerHost is how many idle connections to each site the pool
+	// that all clients share in headers mode keeps open to the web server.
+	MaxIdleConnsPerHost int                        `json:"max_idle_conns_per_host,omitempty"`
+	Headers             *UpstreamHeadersConfig     `json:"headers,omitempty"`
+	Transparent         *TransparentUpstreamConfig `json:"transparent,omitempty"`
 }
 
 type UpstreamHeadersConfig struct {
